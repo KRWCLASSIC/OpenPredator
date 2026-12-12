@@ -1,56 +1,76 @@
+using System;
+using System.Collections.Concurrent;
 using System.Threading.Tasks;
+using OpenPredator.Core.Hardware;
 using OpenPredator.Core.Models;
+using OpenPredator.Core.Services;
 
 namespace OpenPredator.Core.Backends;
 
 public abstract partial class AcerHardwareBackend
 {
+    private static readonly ConcurrentDictionary<SysInfoSensor, bool> _sysInfoFailLogged = new();
+
+    /// <summary>
+    /// Reads one GetGamingSysInfo sensor. Null when the call itself failed or the firmware reported a
+    /// non-zero status, so a failed read is never shown as a real 0.
+    /// </summary>
+    private int? ReadSensor(SysInfoSensor sensor, int valueMask)
+    {
+        try
+        {
+            if (!TryInvokeGamingFunctionSync("GetGamingSysInfo", SysInfoWire.Query(sensor), out ulong raw))
+            {
+                if (_sysInfoFailLogged.TryAdd(sensor, true))
+                    AppLogger.Warn($"[Telemetry] GetGamingSysInfo({sensor}) call failed");
+                return null;
+            }
+            return SysInfoWire.Decode(raw, valueMask);
+        }
+        catch (Exception ex)
+        {
+            if (_sysInfoFailLogged.TryAdd(sensor, true))
+                AppLogger.Warn($"[Telemetry] GetGamingSysInfo({sensor}) threw: {ex.Message}");
+            return null;
+        }
+    }
+
+    private bool? _systemFanListed;
+
+    /// <summary>
+    /// False when the firmware says this laptop has no system fan. If the list cannot be read it stays
+    /// true (read the sensor as before) and is asked again next time.
+    /// </summary>
+    private bool SystemFanListed()
+    {
+        if (_systemFanListed.HasValue) return _systemFanListed.Value;
+        if (!TryInvokeGamingFunctionSync("GetGamingSysInfo", SysInfoWire.SupportedSensorsQuery, out ulong raw)
+            || (raw & 0xFF) != 0)
+            return true;
+        _systemFanListed = SysInfoWire.IsListed(raw, SysInfoSensor.SystemFan);
+        return _systemFanListed.Value;
+    }
+
     public virtual async Task<SensorData> GetSensorDataAsync()
     {
         return await Task.Run(() =>
         {
-            int cpuTemp = 0, gpuTemp = 0, sysTemp = 0;
-            int cpuRpm = 0, gpuRpm = 0, sysRpm = 0;
+            // Temperatures keep the existing convention: 0 means unavailable (the UI shows "--").
+            int cpuTemp = ReadSensor(SysInfoSensor.CpuTemperature, SysInfoWire.TemperatureMask) ?? 0;
+            int sysTemp = ReadSensor(SysInfoSensor.SystemTemperature, SysInfoWire.TemperatureMask) ?? 0;
+            int parsedGpuTemp = ReadSensor(SysInfoSensor.GpuTemperature, SysInfoWire.TemperatureMask) ?? 0;
 
-            try
-            {
-                // CPU Temp (Category 1, Index 1 -> 0x0101)
-                ulong rCpuTemp = InvokeGamingFunctionSync("GetGamingSysInfo", 0x0101);
-                cpuTemp = (int)((rCpuTemp >> 8) & 0xFF);
-
-                // CPU Fan RPM (Category 2, Index 1 -> 0x0201)
-                ulong rCpuRpm = InvokeGamingFunctionSync("GetGamingSysInfo", 0x0201);
-                cpuRpm = (int)((rCpuRpm >> 8) & 0xFFFF);
-
-                // GPU Temp (Category 10, Index 1 -> 0x0A01 on modern Acer gaming laptops)
-                ulong rGpuTemp = InvokeGamingFunctionSync("GetGamingSysInfo", 0x0A01);
-                int parsedGpuTemp = (int)((rGpuTemp >> 8) & 0xFF);
-
-                // System / Motherboard Temp (Category 3, Index 1 -> 0x0301)
-                ulong rSysTemp = InvokeGamingFunctionSync("GetGamingSysInfo", 0x0301);
-                sysTemp = (int)((rSysTemp >> 8) & 0xFF);
-
-                // If 0x0A01 returned valid temperature, use it; otherwise fallback to 0x0301
-                gpuTemp = parsedGpuTemp > 0 ? parsedGpuTemp : sysTemp;
-
-                // GPU Fan RPM (Category 6, Index 1 -> 0x0601)
-                ulong rGpuRpm = InvokeGamingFunctionSync("GetGamingSysInfo", 0x0601);
-                gpuRpm = (int)((rGpuRpm >> 8) & 0xFFFF);
-
-                // System Fan RPM (Category 5, Index 1 -> 0x0501)
-                ulong rSysRpm = InvokeGamingFunctionSync("GetGamingSysInfo", 0x0501);
-                sysRpm = (int)((rSysRpm >> 8) & 0xFFFF);
-            }
-            catch { }
+            // If the GPU sensor returned a valid temperature, use it; otherwise fall back to the system temperature
+            int gpuTemp = parsedGpuTemp > 0 ? parsedGpuTemp : sysTemp;
 
             return new SensorData
             {
                 CpuTemperature = cpuTemp,
                 GpuTemperature = gpuTemp,
                 SystemTemperature = sysTemp,
-                CpuFanRpm = cpuRpm,
-                GpuFanRpm = gpuRpm,
-                SystemFanRpm = sysRpm,
+                CpuFanRpm = ReadSensor(SysInfoSensor.CpuFan, SysInfoWire.FanRpmMask),
+                SystemFanRpm = SystemFanListed() ? ReadSensor(SysInfoSensor.SystemFan, SysInfoWire.FanRpmMask) : null,
+                GpuFanRpm = ReadSensor(SysInfoSensor.GpuFan, SysInfoWire.FanRpmMask),
                 GpuCount = 1,
                 GpuUsagePercent = 0,
                 GpuFrequencyMhz = 0

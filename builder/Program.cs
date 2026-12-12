@@ -164,7 +164,7 @@ public static class Program
         Console.WriteLine("\nUsage: build [target] [options]\n");
         Console.WriteLine("Targets:");
         Console.WriteLine("  build / all           Compile core applications (GUI, Service, CLI) [Default]");
-        Console.WriteLine("  <project>             Targeted compile: gui, cli, service, tui / testsuite");
+        Console.WriteLine("  <project>             Targeted compile: gui, cli, service, tui / testsuite, debugsuite");
         Console.WriteLine("  installer             Package installer (Windows Setup Wizard / Linux Portable)");
         Console.WriteLine("  portable / zip        Package standalone portable archive");
         Console.WriteLine("  pack                  Full packaging pipeline (Installer + Portable + SHA256SUMS)");
@@ -173,7 +173,7 @@ public static class Program
         Console.WriteLine("  version [new_ver]     Inspect or bump version in Directory.Build.props");
         Console.WriteLine("  help                  Display this help screen\n");
         Console.WriteLine("Options:");
-        Console.WriteLine("  --dev / -d            Build debug configuration with TestingSuite (TUI) and PDBs\n");
+        Console.WriteLine("  --dev / -d            Build debug configuration with TestingSuite (TUI), DebugSuite and PDBs\n");
     }
 
     private sealed record CommandLineOptions(
@@ -220,6 +220,12 @@ public static class Program
         ["tests"] = "OpenPredator.TestingSuite",
         ["openpredatortestingsuite"] = "OpenPredator.TestingSuite",
         ["openpredator.testingsuite"] = "OpenPredator.TestingSuite",
+
+        ["debugsuite"] = "OpenPredator.DebugSuite",
+        ["debug"] = "OpenPredator.DebugSuite",
+        ["dump"] = "OpenPredator.DebugSuite",
+        ["openpredatordebugsuite"] = "OpenPredator.DebugSuite",
+        ["openpredator.debugsuite"] = "OpenPredator.DebugSuite",
     };
 
     private static bool IsProjectNameOrAlias(string token)
@@ -362,7 +368,8 @@ public static class Program
                            $"  - gui (OpenPredator.Gui / OpenSense)\n" +
                            $"  - service (OpenPredator.Service)\n" +
                            $"  - cli (OpenPredator.Cli)\n" +
-                           $"  - tui (OpenPredator.TestingSuite)";
+                           $"  - tui (OpenPredator.TestingSuite)\n" +
+                           $"  - debugsuite (OpenPredator.DebugSuite)";
             return null;
         }
 
@@ -392,7 +399,8 @@ public static class Program
                            $"  - gui (OpenPredator.Gui)\n" +
                            $"  - service (OpenPredator.Service)\n" +
                            $"  - cli (OpenPredator.Cli)\n" +
-                           $"  - tui (OpenPredator.TestingSuite)";
+                           $"  - tui (OpenPredator.TestingSuite)\n" +
+                           $"  - debugsuite (OpenPredator.DebugSuite)";
             return null;
         }
 
@@ -557,6 +565,7 @@ public static class Program
         RunProcessSilently("taskkill.exe", "/F /T /IM openpredator-gui.exe");
         RunProcessSilently("taskkill.exe", "/F /T /IM openpredator-service.exe");
         RunProcessSilently("taskkill.exe", "/F /T /IM openpredator-testsuite.exe");
+        RunProcessSilently("taskkill.exe", "/F /T /IM openpredator-debugsuite.exe");
         RunProcessSilently("taskkill.exe", "/F /FI \"IMAGENAME eq OpenPredator*Setup.exe\"");
         RunProcessSilently("taskkill.exe", "/F /IM Setup.exe");
         Thread.Sleep(300);
@@ -601,6 +610,13 @@ public static class Program
             if (tuiResult != 0) return tuiResult;
             string tuiExe = OperatingSystem.IsWindows() ? "openpredator-testsuite.exe" : "openpredator-testsuite";
             DistManager.DeployApp(tuiStaging, distDir, intermediateDir, tuiExe, isDebug);
+
+            Console.WriteLine("\n\x1b[1;36m>>> Compiling Debug Suite (--dev)...\x1b[0m");
+            string dbgStaging = Path.Combine(RootDir, ".temp", "staging", rid, "OpenPredator.DebugSuite");
+            int dbgResult = await RunDotnetPublishAsync("src/OpenPredator.DebugSuite/OpenPredator.DebugSuite.csproj", config, rid, dbgStaging, isDebug);
+            if (dbgResult != 0) return dbgResult;
+            string dbgExe = OperatingSystem.IsWindows() ? "openpredator-debugsuite.exe" : "openpredator-debugsuite";
+            DistManager.DeployApp(dbgStaging, distDir, intermediateDir, dbgExe, isDebug);
         }
 
         DistManager.PrintStructureTree(RootDir, distDir);

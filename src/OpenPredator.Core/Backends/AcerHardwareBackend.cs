@@ -26,6 +26,8 @@ public abstract partial class AcerHardwareBackend : IHardwareBackend
     // Platform-specific WMI/ACPI method dispatchers
     public abstract ulong InvokeGamingFunctionSync(string methodName, ulong input);
     public abstract ulong InvokeGenericMethodSync(string methodName, ulong input);
+    public abstract bool TryInvokeGamingFunctionSync(string methodName, ulong input, out ulong result);
+    public abstract bool TryInvokeGenericMethodSync(string methodName, ulong input, out ulong result);
 
     public virtual Task<ulong> InvokeGamingFunctionAsync(string methodName, ulong input) =>
         Task.Run(() => InvokeGamingFunctionSync(methodName, input));

@@ -212,7 +212,7 @@ public class InteractiveTui
             Id = "fan_cpu_slider",
             Title = "CPU Fan Target Duty Cycle",
             Type = TreeNodeType.Slider,
-            GetValueText = () => $"◄ [ {_cpuCustomPct,3}% ] ►  ({_sensors.CpuFanRpm,4} RPM)",
+            GetValueText = () => $"◄ [ {_cpuCustomPct,3}% ] ►  ({SensorData.FormatRpm(_sensors.CpuFanRpm, 4)})",
             OnAdjustAsync = async (delta) =>
             {
                 _cpuCustomPct = Math.Clamp(_cpuCustomPct + delta * 5, 0, 100);
@@ -276,7 +276,7 @@ public class InteractiveTui
             Id = "fan_gpu_slider",
             Title = "GPU Fan Target Duty Cycle",
             Type = TreeNodeType.Slider,
-            GetValueText = () => $"◄ [ {_gpuCustomPct,3}% ] ►  ({_sensors.GpuFanRpm,4} RPM)",
+            GetValueText = () => $"◄ [ {_gpuCustomPct,3}% ] ►  ({SensorData.FormatRpm(_sensors.GpuFanRpm, 4)})",
             OnAdjustAsync = async (delta) =>
             {
                 _gpuCustomPct = Math.Clamp(_gpuCustomPct + delta * 5, 0, 100);
@@ -1258,7 +1258,7 @@ public class InteractiveTui
         string gpuBar = MakeProgressBar(_sensors.GpuTemperature, 100, 8);
         string vrmText = _sensors.SystemTemperature > 0 ? $"{_sensors.SystemTemperature}°C" : "N/A";
 
-        sb.AppendLine($" Telemetry   : CPU: {cpuBar} {_sensors.CpuTemperature,2}°C ({_sensors.CpuFanRpm,4} RPM) | GPU: {gpuBar} {_sensors.GpuTemperature,2}°C ({_sensors.GpuFanRpm,4} RPM, {_sensors.GpuUsagePercent,2}%, {_sensors.GpuFrequencyMhz}MHz) | VRM: {vrmText}\x1b[K");
+        sb.AppendLine($" Telemetry   : CPU: {cpuBar} {_sensors.CpuTemperature,2}°C ({SensorData.FormatRpm(_sensors.CpuFanRpm, 4)}) | GPU: {gpuBar} {_sensors.GpuTemperature,2}°C ({SensorData.FormatRpm(_sensors.GpuFanRpm, 4)}, {_sensors.GpuUsagePercent,2}%, {_sensors.GpuFrequencyMhz}MHz) | VRM: {vrmText}\x1b[K");
         sb.AppendLine("----------------------------------------------------------------------------------------------------\x1b[K");
 
         // Viewport Calculation to prevent terminal scrolling & flicker

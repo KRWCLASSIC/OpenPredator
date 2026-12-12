@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using OpenPredator.Core.Enums;
+using OpenPredator.Core.Hardware;
 using OpenPredator.Core.Models;
 using OpenPredator.Core.Protocol;
 using OpenPredator.Core.Services;
@@ -257,18 +258,22 @@ public class CommandDispatcher
 
     private async Task<ulong> HandleSysInfoQueryAsync(uint query)
     {
-        uint category = (query >> 8) & 0xFF;
-        uint index = query & 0xFF;
+        if (SysInfoWire.TryGetSensor(query, out var sensor))
+        {
+            var sensors = await _hardware.GetSensorsAsync();
 
-        var sensors = await _hardware.GetSensorsAsync();
-
-        // Direct cached responses from modern high-speed telemetry
-        if (category == 1 && index == 1) return (ulong)(sensors.CpuTemperature << 8);
-        if (category == 2 && index == 1) return (ulong)(sensors.CpuFanRpm << 8);
-        if (category == 10 && index == 1) return (ulong)(sensors.GpuTemperature << 8);
-        if (category == 3 && index == 1) return (ulong)(sensors.SystemTemperature << 8);
-        if (category == 6 && index == 1) return (ulong)(sensors.GpuFanRpm << 8);
-        if (category == 5 && index == 1) return (ulong)(sensors.SystemFanRpm << 8);
+            // Direct cached responses from modern high-speed telemetry, in the firmware layout
+            return sensor switch
+            {
+                SysInfoSensor.CpuTemperature => SysInfoWire.Encode(sensors.CpuTemperature),
+                SysInfoSensor.SystemTemperature => SysInfoWire.Encode(sensors.SystemTemperature),
+                SysInfoSensor.GpuTemperature => SysInfoWire.Encode(sensors.GpuTemperature),
+                SysInfoSensor.CpuFan => SysInfoWire.Encode(sensors.CpuFanRpm),
+                SysInfoSensor.SystemFan => SysInfoWire.Encode(sensors.SystemFanRpm),
+                SysInfoSensor.GpuFan => SysInfoWire.Encode(sensors.GpuFanRpm),
+                _ => await _hardware.Backend.InvokeGamingFunctionAsync("GetGamingSysInfo", query)
+            };
+        }
 
         // Raw WMI Fallback if running on Windows
         return await _hardware.Backend.InvokeGamingFunctionAsync("GetGamingSysInfo", query);

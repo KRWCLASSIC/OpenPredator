@@ -17,4 +17,17 @@ public class LinuxHardwareBackend : AcerHardwareBackend
 
     public override ulong InvokeGenericMethodSync(string methodName, ulong input) =>
         LinuxAcpiCall.ExecuteGenericMethod(methodName, input);
+
+    // LinuxAcpiCall returns 0 for failures and gives no way to tell them apart yet, so these always report success.
+    public override bool TryInvokeGamingFunctionSync(string methodName, ulong input, out ulong result)
+    {
+        result = InvokeGamingFunctionSync(methodName, input);
+        return true;
+    }
+
+    public override bool TryInvokeGenericMethodSync(string methodName, ulong input, out ulong result)
+    {
+        result = InvokeGenericMethodSync(methodName, input);
+        return true;
+    }
 }

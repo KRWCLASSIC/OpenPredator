@@ -199,6 +199,49 @@ public static class BmofReader
         }
     }
 
+    /// <summary>
+    /// Decompresses and parses a raw BMOF blob (as returned by WMIBinaryMof.BinaryMOF on Windows or sysfs bmof on Linux)
+    /// without touching the global method maps. Used by DebugSuite for offline inspection.
+    /// </summary>
+    public static bool TryParseBlob(byte[] raw, out Dictionary<string, uint> gamingMethods, out Dictionary<string, uint> genericMethods, out string error)
+    {
+        gamingMethods = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+        genericMethods = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+        error = "";
+
+        if (raw.Length <= 16) { error = "blob too small"; return false; }
+
+        ReadOnlySpan<byte> payload;
+        int decompressedSize;
+        if (raw[0] == (byte)'D' && raw[1] == (byte)'S')
+        {
+            // Windows (MSWmi_MofData.BinaryMofData) hands out the bare DoubleSpace stream without the 16-byte
+            // header, so the decompressed size is unknown. Allocate generously; the decoder stops at end of stream.
+            payload = raw;
+            decompressedSize = (int)Math.Min((long)raw.Length * 64, 0x2000000);
+        }
+        else
+        {
+            uint magic = BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(0, 4));
+            uint version = BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(4, 4));
+            if ((magic != 0x424D4F46 && magic != 0x464F4D42) || version != 1) { error = $"bad magic 0x{magic:X8}/version {version}"; return false; }
+
+            decompressedSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(12, 4));
+            if (decompressedSize <= 0 || decompressedSize > 0x2000000) { error = $"bad decompressed size {decompressedSize}"; return false; }
+            payload = raw.AsSpan(16);
+        }
+
+        byte[]? bmf;
+        if (payload.Length >= 4 && (BinaryPrimitives.ReadUInt32LittleEndian(payload.Slice(0, 4)) is 0x424D4F46 or 0x464F4D42))
+            bmf = payload.ToArray();
+        else
+            bmf = DoubleSpaceDecoder.Decompress(payload, decompressedSize);
+
+        if (bmf == null) { error = "DoubleSpace decompression failed"; return false; }
+        if (!BmfParser.Parse(bmf, gamingMethods, genericMethods)) { error = "no AcerGamingFunction/APGeAction methods found"; return false; }
+        return true;
+    }
+
     private static string GetCacheFilePath()
     {
         string dir;

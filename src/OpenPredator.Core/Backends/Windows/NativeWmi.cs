@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 namespace OpenPredator.Core.Backends;
@@ -40,6 +41,18 @@ public static unsafe class NativeWmi
 
     [DllImport("oleaut32.dll")]
     private static extern int SafeArrayDestroy(IntPtr psa);
+
+    [DllImport("oleaut32.dll")]
+    private static extern int SafeArrayAccessData(IntPtr psa, out IntPtr ppvData);
+
+    [DllImport("oleaut32.dll")]
+    private static extern int SafeArrayUnaccessData(IntPtr psa);
+
+    [DllImport("oleaut32.dll")]
+    private static extern int SafeArrayGetUBound(IntPtr psa, uint nDim, out int plUbound);
+
+    [DllImport("oleaut32.dll")]
+    private static extern int SafeArrayGetLBound(IntPtr psa, uint nDim, out int plLbound);
 
     [StructLayout(LayoutKind.Explicit, Size = 24)]
     public struct VARIANT
@@ -247,10 +260,24 @@ public static unsafe class NativeWmi
         return defaultPath;
     }
 
-    public static ulong ExecuteMethod(string className, string methodName, string inParamName, ulong inValue, string outParamName)
+    private static bool Fail(out ulong output)
+    {
+        output = 0;
+        return false;
+    }
+
+    /// <summary>Compatibility wrapper: returns 0 on failure. Prefer TryExecuteMethod where a failure must be visible.</summary>
+    public static ulong ExecuteMethod(string className, string methodName, string inParamName, ulong inValue, string outParamName) =>
+        TryExecuteMethod(className, methodName, inParamName, inValue, outParamName, out ulong output) ? output : 0;
+
+    /// <summary>
+    /// Runs a WMI method on an Acer class. Returns false when the call itself failed (WMI unreachable, access denied,
+    /// method missing, ...) so callers can tell a failure from a real 0 result. LastError holds the reason.
+    /// </summary>
+    public static bool TryExecuteMethod(string className, string methodName, string inParamName, ulong inValue, string outParamName, out ulong output)
     {
         IntPtr pServices = GetServices(out _);
-        if (pServices == IntPtr.Zero) return 0;
+        if (pServices == IntPtr.Zero) return Fail(out output);
 
         string instancePath = GetOrFindInstancePath(pServices, className);
 
@@ -276,7 +303,7 @@ public static unsafe class NativeWmi
             {
                 LastError = $"GetObject({className}) failed: 0x{hr:X8}";
                 if (IsRpcOrDisconnectError(hr)) ResetCache();
-                return 0;
+                return Fail(out output);
             }
 
             // 2. IWbemClassObject::GetMethod (slot 19 in wbemcli.h)
@@ -288,13 +315,17 @@ public static unsafe class NativeWmi
                 IntPtr* vtableOutDef = *(IntPtr**)pOutParamsDef;
                 ((delegate* unmanaged[Stdcall]<IntPtr, uint>)vtableOutDef[2])(pOutParamsDef);
             }
-            if (hr != 0 || pInParamsDef == IntPtr.Zero)
+            if (hr != 0)
             {
                 LastError = $"GetMethod({methodName}) failed: 0x{hr:X8}";
                 if (IsRpcOrDisconnectError(hr)) ResetCache();
-                return 0;
+                return Fail(out output);
             }
 
+            // A method without input parameters (e.g. GetGamingFanTable on some firmware) returns S_OK with a null
+            // in-params definition. Skip building input and call ExecMethod with no in-params.
+            if (pInParamsDef != IntPtr.Zero)
+            {
             // 3. IWbemClassObject::SpawnInstance (slot 15 in wbemcli.h) to create parameter instance
             IntPtr* vtableInDef = *(IntPtr**)pInParamsDef;
             var spawnInstance = (delegate* unmanaged[Stdcall]<IntPtr, int, out IntPtr, int>)vtableInDef[15];
@@ -418,6 +449,7 @@ public static unsafe class NativeWmi
                 LastError = $"Put({inParamName}, cimType={cimType}) failed: 0x{hr:X8}";
             }
             VariantClear(ref varInput);
+            }
 
             // 5. IWbemServices::ExecMethod (slot 24) on the INSTANCE path
             var execMethod = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, IntPtr, int, IntPtr, IntPtr, out IntPtr, IntPtr, int>)vtableServices[24];
@@ -441,7 +473,7 @@ public static unsafe class NativeWmi
                     {
                         LastError = $"ExecMethod({instancePath}->{methodName}) failed: hrInst=0x{hrInst:X8}, hrClass=0x{hr:X8}";
                         if (IsRpcOrDisconnectError(hr) || IsRpcOrDisconnectError(hrInst)) ResetCache();
-                        return 0;
+                        return Fail(out output);
                     }
                 }
             }
@@ -479,19 +511,20 @@ public static unsafe class NativeWmi
                 }
                 VariantClear(ref varOut);
                 LastError = $"Success (0x{result:X})";
-                return result;
+                output = result;
+                return true;
             }
             else
             {
                 LastError = $"Get({outParamName}) failed: 0x{hr:X8}";
             }
 
-            return 0;
+            return Fail(out output);
         }
         catch (Exception ex)
         {
             LastError = $"Exception: {ex.Message}";
-            return 0;
+            return Fail(out output);
         }
         finally
         {
@@ -523,6 +556,111 @@ public static unsafe class NativeWmi
             SysFreeString(bstrOutParam);
         }
     }
+
+    /// <summary>
+    /// Enumerates every instance of a ROOT\WMI class and returns (InstanceName, byte[] property) for each.
+    /// Used to read MSWmi_MofData.BinaryMofData blobs. Read-only.
+    /// </summary>
+    public static List<(string InstanceName, byte[] Data)> EnumerateByteArrayProperty(string className, string propertyName, out string error)
+    {
+        var result = new List<(string, byte[])>();
+        IntPtr pServices = GetServices(out error);
+        if (pServices == IntPtr.Zero) return result;
+
+        IntPtr bstrWql = SysAllocString("WQL");
+        IntPtr bstrQuery = SysAllocString($"SELECT * FROM {className}");
+        IntPtr bstrProp = SysAllocString(propertyName);
+        IntPtr bstrInst = SysAllocString("InstanceName");
+        IntPtr pEnum = IntPtr.Zero;
+        try
+        {
+            IntPtr* vtableServices = *(IntPtr**)pServices;
+            var execQuery = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, IntPtr, int, IntPtr, out IntPtr, int>)vtableServices[20];
+            int hr = execQuery(pServices, bstrWql, bstrQuery, 0x30, IntPtr.Zero, out pEnum);
+            if (hr != 0 || pEnum == IntPtr.Zero)
+            {
+                error = $"ExecQuery(SELECT * FROM {className}) failed: 0x{hr:X8}";
+                return result;
+            }
+            CoSetProxyBlanket(pEnum, 10, 0, IntPtr.Zero, 3, 3, IntPtr.Zero, 0);
+
+            IntPtr* vtableEnum = *(IntPtr**)pEnum;
+            var next = (delegate* unmanaged[Stdcall]<IntPtr, int, uint, out IntPtr, out uint, int>)vtableEnum[4];
+
+            int seen = 0;
+            string detail = "";
+            while (true)
+            {
+                hr = next(pEnum, -1, 1, out IntPtr pInstance, out uint returned);
+                if (hr < 0 || returned == 0 || pInstance == IntPtr.Zero)
+                {
+                    detail += $" next hr=0x{hr:X8} returned={returned}";
+                    break;
+                }
+                seen++;
+
+                try
+                {
+                    IntPtr* vtableInst = *(IntPtr**)pInstance;
+                    var get = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, int, out VARIANT, IntPtr, IntPtr, int>)vtableInst[4];
+
+                    string instName = "";
+                    if (get(pInstance, bstrInst, 0, out VARIANT vName, IntPtr.Zero, IntPtr.Zero) == 0)
+                    {
+                        if (vName.vt == 8 && vName.bstrVal != IntPtr.Zero) instName = Marshal.PtrToStringUni(vName.bstrVal) ?? "";
+                        VariantClear(ref vName);
+                    }
+
+                    int hrData = get(pInstance, bstrProp, 0, out VARIANT vData, IntPtr.Zero, IntPtr.Zero);
+                    if (hrData != 0) detail += $" get({propertyName}) hr=0x{hrData:X8};";
+                    else if (!((vData.vt & 0x2000) != 0 && (vData.vt & 0xFF) == 17)) detail += $" {propertyName} vt=0x{vData.vt:X};";
+                    if (hrData == 0)
+                    {
+                        if ((vData.vt & 0x2000) != 0 && (vData.vt & 0xFF) == 17 /* VT_ARRAY | VT_UI1 */ && vData.parray != IntPtr.Zero)
+                        {
+                            SafeArrayGetLBound(vData.parray, 1, out int lb);
+                            SafeArrayGetUBound(vData.parray, 1, out int ub);
+                            int len = ub - lb + 1;
+                            if (len > 0 && SafeArrayAccessData(vData.parray, out IntPtr pData) == 0)
+                            {
+                                byte[] bytes = new byte[len];
+                                Marshal.Copy(pData, bytes, 0, len);
+                                SafeArrayUnaccessData(vData.parray);
+                                result.Add((instName, bytes));
+                            }
+                        }
+                        VariantClear(ref vData);
+                    }
+                }
+                finally
+                {
+                    ((delegate* unmanaged[Stdcall]<IntPtr, uint>)(*(IntPtr**)pInstance)[2])(pInstance);
+                }
+            }
+
+            error = result.Count > 0 ? "OK" : $"query returned {seen} instances, 0 readable blobs.{detail}";
+            return result;
+        }
+        catch (Exception ex)
+        {
+            error = $"Exception: {ex.Message}";
+            return result;
+        }
+        finally
+        {
+            if (pEnum != IntPtr.Zero) ((delegate* unmanaged[Stdcall]<IntPtr, uint>)(*(IntPtr**)pEnum)[2])(pEnum);
+            SysFreeString(bstrWql);
+            SysFreeString(bstrQuery);
+            SysFreeString(bstrProp);
+            SysFreeString(bstrInst);
+        }
+    }
+
+    public static bool TryExecuteGenericMethod(string methodName, ulong input, out ulong output) =>
+        TryExecuteMethod("APGeAction", methodName, "uiInput", input, "uiOutput", out output);
+
+    public static bool TryExecuteGamingFunction(string methodName, ulong input, out ulong output) =>
+        TryExecuteMethod("AcerGamingFunction", methodName, "gmInput", input, "gmOutput", out output);
 
     public static ulong ExecuteGenericMethod(string methodName, ulong input)
     {

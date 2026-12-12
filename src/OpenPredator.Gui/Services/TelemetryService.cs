@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using OpenPredator.Core.Enums;
+using OpenPredator.Core.Models;
 using OpenPredator.Core.Services;
 
 namespace OpenPredator.Gui;
@@ -86,8 +87,8 @@ internal static class TelemetryService
                 int cpuT = sensors.CpuTemperature;
                 int gpuT = sensors.GpuTemperature;
                 int gpuL = sensors.GpuUsagePercent;
-                int cpuRpm = sensors.CpuFanRpm;
-                int gpuRpm = sensors.GpuFanRpm;
+                int? cpuRpm = sensors.CpuFanRpm;
+                int? gpuRpm = sensors.GpuFanRpm;
 
                 _lastDisplayedCpuTemp = cpuT;
                 _lastDisplayedGpuTemp = gpuT;
@@ -95,8 +96,8 @@ internal static class TelemetryService
 
                 AppState.CpuTempText.Value = cpuT > 0 ? $"{cpuT} °C" : "-- °C";
                 AppState.GpuTempText.Value = gpuT > 0 ? $"{gpuT} °C" : "-- °C";
-                AppState.CpuFanRpmText.Value = $"{cpuRpm} RPM";
-                AppState.GpuFanRpmText.Value = $"{gpuRpm} RPM";
+                AppState.CpuFanRpmText.Value = SensorData.FormatRpm(cpuRpm);
+                AppState.GpuFanRpmText.Value = SensorData.FormatRpm(gpuRpm);
                 AppState.GpuLoadText.Value = $"{gpuL} %";
 
                 AppState.CpuTempProgress.Value = Math.Clamp(cpuT, 0, 100);
@@ -190,8 +191,8 @@ internal static class TelemetryService
                         int cpuT = sensors.CpuTemperature;
                         int gpuT = sensors.GpuTemperature;
                         int gpuL = sensors.GpuUsagePercent;
-                        int cpuRpm = sensors.CpuFanRpm;
-                        int gpuRpm = sensors.GpuFanRpm;
+                        int? cpuRpm = sensors.CpuFanRpm;
+                        int? gpuRpm = sensors.GpuFanRpm;
 
                         // Temperature deadband (integer degree changes only)
                         if (cpuT != _lastDisplayedCpuTemp || _lastDisplayedCpuTemp < 0)
@@ -237,8 +238,8 @@ internal static class TelemetryService
                         }
 
                         // Fan RPM: update directly without deadband
-                        AppState.CpuFanRpmText.Value = $"{cpuRpm} RPM";
-                        AppState.GpuFanRpmText.Value = $"{gpuRpm} RPM";
+                        AppState.CpuFanRpmText.Value = SensorData.FormatRpm(cpuRpm);
+                        AppState.GpuFanRpmText.Value = SensorData.FormatRpm(gpuRpm);
 
                         bool isAuto = (AppState.CurrentCpuFanMode == FanMode.Auto && AppState.CurrentGpuFanMode == FanMode.Auto);
                         bool isExp = AppState.ExperimentalCoolBoostUnlocked.Value;
@@ -285,8 +286,8 @@ internal static class TelemetryService
                             int cpuT = sensors.CpuTemperature;
                             int gpuT = sensors.GpuTemperature;
                             int gpuL = sensors.GpuUsagePercent;
-                            int cpuRpm = sensors.CpuFanRpm;
-                            int gpuRpm = sensors.GpuFanRpm;
+                            int? cpuRpm = sensors.CpuFanRpm;
+                            int? gpuRpm = sensors.GpuFanRpm;
 
                             if (cpuT > 0 || gpuT > 0)
                             {
@@ -304,8 +305,8 @@ internal static class TelemetryService
                                     AppState.GpuTempProgress.Value = Math.Clamp(gpuT, 0, 100);
                                 }
 
-                                AppState.CpuFanRpmText.Value = $"{cpuRpm} RPM";
-                                AppState.GpuFanRpmText.Value = $"{gpuRpm} RPM";
+                                AppState.CpuFanRpmText.Value = SensorData.FormatRpm(cpuRpm);
+                                AppState.GpuFanRpmText.Value = SensorData.FormatRpm(gpuRpm);
 
                                 if (Math.Abs(gpuL - _lastDisplayedGpuLoad) >= 2 || _lastDisplayedGpuLoad < 0)
                                 {

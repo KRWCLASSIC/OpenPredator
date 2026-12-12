@@ -197,9 +197,9 @@ public static class Program
         Console.WriteLine("\x1b[1;37m|           SYSTEM LIVE TELEMETRY            |\x1b[0m");
         Console.WriteLine("\x1b[1;36m+--------------------------------------------+\x1b[0m");
         Console.WriteLine($"  CPU Temperature   : {TempColor(sensors.CpuTemperature)}{sensors.CpuTemperature,2} °C\x1b[0m");
-        Console.WriteLine($"  CPU Fan Speed     : \x1b[1;36m{sensors.CpuFanRpm,4} RPM\x1b[0m");
+        Console.WriteLine($"  CPU Fan Speed     : \x1b[1;36m{SensorData.FormatRpm(sensors.CpuFanRpm, 4)}\x1b[0m");
         Console.WriteLine($"  GPU Temperature   : {TempColor(sensors.GpuTemperature)}{sensors.GpuTemperature,2} °C\x1b[0m");
-        Console.WriteLine($"  GPU Fan Speed     : \x1b[1;36m{sensors.GpuFanRpm,4} RPM\x1b[0m");
+        Console.WriteLine($"  GPU Fan Speed     : \x1b[1;36m{SensorData.FormatRpm(sensors.GpuFanRpm, 4)}\x1b[0m");
         Console.WriteLine($"  GPU Utilization   : \x1b[1;37m{sensors.GpuUsagePercent,2}%\x1b[0m");
         Console.WriteLine($"  GPU Frequency     : \x1b[1;37m{sensors.GpuFrequencyMhz,4} MHz\x1b[0m");
         if (sensors.SystemTemperature > 0)
@@ -243,7 +243,7 @@ public static class Program
                 ? await client.GetSensorsAsync()
                 : await HardwareManager.Instance.GetSensorsAsync();
 
-            PrintOk($"Fan Mode: \x1b[1;36m{curMode}\x1b[0m | CPU: \x1b[1;37m{sensors.CpuFanRpm} RPM\x1b[0m | GPU: \x1b[1;37m{sensors.GpuFanRpm} RPM\x1b[0m | CoolBoost: {(cb ? "\x1b[1;32mEnabled\x1b[0m" : "\x1b[90mDisabled\x1b[0m")}");
+            PrintOk($"Fan Mode: \x1b[1;36m{curMode}\x1b[0m | CPU: \x1b[1;37m{SensorData.FormatRpm(sensors.CpuFanRpm)}\x1b[0m | GPU: \x1b[1;37m{SensorData.FormatRpm(sensors.GpuFanRpm)}\x1b[0m | CoolBoost: {(cb ? "\x1b[1;32mEnabled\x1b[0m" : "\x1b[90mDisabled\x1b[0m")}");
             return 0;
         }
 
@@ -297,7 +297,7 @@ public static class Program
                         return 1;
                     }
 
-                    PrintOk($"Fan Mode: \x1b[1;36mAuto\x1b[0m (Dynamic curve) | CPU: \x1b[1;37m{sensors.CpuFanRpm} RPM\x1b[0m | GPU: \x1b[1;37m{sensors.GpuFanRpm} RPM\x1b[0m | CoolBoost: {(cb ? "\x1b[1;32mEnabled\x1b[0m" : "\x1b[90mDisabled\x1b[0m")}");
+                    PrintOk($"Fan Mode: \x1b[1;36mAuto\x1b[0m (Dynamic curve) | CPU: \x1b[1;37m{SensorData.FormatRpm(sensors.CpuFanRpm)}\x1b[0m | GPU: \x1b[1;37m{SensorData.FormatRpm(sensors.GpuFanRpm)}\x1b[0m | CoolBoost: {(cb ? "\x1b[1;32mEnabled\x1b[0m" : "\x1b[90mDisabled\x1b[0m")}");
                 }
                 else PrintError("Failed to set fan mode to Auto.");
                 break;
@@ -318,7 +318,7 @@ public static class Program
                         return 1;
                     }
 
-                    PrintOk($"Fan Mode: \x1b[1;31mMax\x1b[0m (Target: 100%) | CPU: \x1b[1;37m{sensors.CpuFanRpm} RPM\x1b[0m | GPU: \x1b[1;37m{sensors.GpuFanRpm} RPM\x1b[0m | CoolBoost: {(cb ? "\x1b[1;32mEnabled\x1b[0m" : "\x1b[90mDisabled\x1b[0m")}");
+                    PrintOk($"Fan Mode: \x1b[1;31mMax\x1b[0m (Target: 100%) | CPU: \x1b[1;37m{SensorData.FormatRpm(sensors.CpuFanRpm)}\x1b[0m | GPU: \x1b[1;37m{SensorData.FormatRpm(sensors.GpuFanRpm)}\x1b[0m | CoolBoost: {(cb ? "\x1b[1;32mEnabled\x1b[0m" : "\x1b[90mDisabled\x1b[0m")}");
                 }
                 else PrintError("Failed to set fan mode to Max.");
                 break;
@@ -553,15 +553,15 @@ public static class Program
 
                     if (cpuTargeted && gpuTargeted)
                     {
-                        PrintOk($"Custom Fans: Target CPU \x1b[1;36m{finalCpu}%\x1b[0m | GPU \x1b[1;36m{finalGpu}%\x1b[0m | CPU: \x1b[1;37m{sensors.CpuFanRpm} RPM\x1b[0m | GPU: \x1b[1;37m{sensors.GpuFanRpm} RPM\x1b[0m | CoolBoost: {(cb ? "\x1b[1;32mEnabled\x1b[0m" : "\x1b[90mDisabled\x1b[0m")}");
+                        PrintOk($"Custom Fans: Target CPU \x1b[1;36m{finalCpu}%\x1b[0m | GPU \x1b[1;36m{finalGpu}%\x1b[0m | CPU: \x1b[1;37m{SensorData.FormatRpm(sensors.CpuFanRpm)}\x1b[0m | GPU: \x1b[1;37m{SensorData.FormatRpm(sensors.GpuFanRpm)}\x1b[0m | CoolBoost: {(cb ? "\x1b[1;32mEnabled\x1b[0m" : "\x1b[90mDisabled\x1b[0m")}");
                     }
                     else if (cpuTargeted)
                     {
-                        PrintOk($"Custom Fan: Target CPU \x1b[1;36m{finalCpu}%\x1b[0m (GPU unchanged) | CPU: \x1b[1;37m{sensors.CpuFanRpm} RPM\x1b[0m | GPU: \x1b[1;37m{sensors.GpuFanRpm} RPM\x1b[0m | CoolBoost: {(cb ? "\x1b[1;32mEnabled\x1b[0m" : "\x1b[90mDisabled\x1b[0m")}");
+                        PrintOk($"Custom Fan: Target CPU \x1b[1;36m{finalCpu}%\x1b[0m (GPU unchanged) | CPU: \x1b[1;37m{SensorData.FormatRpm(sensors.CpuFanRpm)}\x1b[0m | GPU: \x1b[1;37m{SensorData.FormatRpm(sensors.GpuFanRpm)}\x1b[0m | CoolBoost: {(cb ? "\x1b[1;32mEnabled\x1b[0m" : "\x1b[90mDisabled\x1b[0m")}");
                     }
                     else
                     {
-                        PrintOk($"Custom Fan: Target GPU \x1b[1;36m{finalGpu}%\x1b[0m (CPU unchanged) | CPU: \x1b[1;37m{sensors.CpuFanRpm} RPM\x1b[0m | GPU: \x1b[1;37m{sensors.GpuFanRpm} RPM\x1b[0m | CoolBoost: {(cb ? "\x1b[1;32mEnabled\x1b[0m" : "\x1b[90mDisabled\x1b[0m")}");
+                        PrintOk($"Custom Fan: Target GPU \x1b[1;36m{finalGpu}%\x1b[0m (CPU unchanged) | CPU: \x1b[1;37m{SensorData.FormatRpm(sensors.CpuFanRpm)}\x1b[0m | GPU: \x1b[1;37m{SensorData.FormatRpm(sensors.GpuFanRpm)}\x1b[0m | CoolBoost: {(cb ? "\x1b[1;32mEnabled\x1b[0m" : "\x1b[90mDisabled\x1b[0m")}");
                     }
                 }
                 else PrintError("Failed to set custom fan speeds.");

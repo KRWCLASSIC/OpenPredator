@@ -66,7 +66,7 @@ Name: "gui"; Description: "OpenSense (Native C# Desktop Control Center)"; Types:
 Name: "daemon"; Description: "OpenPredator Background Service (Auto-starts on boot, 1:1 OEM IPC wire)"; Types: full headless custom
 Name: "cli"; Description: "OpenPredator CLI Utility (openpredator.exe, integrated with System PATH)"; Types: full headless custom
 #if IsDev == "1"
-Name: "tools"; Description: "OpenPredator Testing & Diagnostics Suite (Interactive TUI)"; Types: full custom; Flags: dontinheritcheck
+Name: "tools"; Description: "OpenPredator Testing & Diagnostics Suites (Interactive TUI + DebugSuite firmware dump)"; Types: full custom; Flags: dontinheritcheck
 Name: "symbols"; Description: "Debug Symbols (.pdb) for Crash Analysis"; Flags: dontinheritcheck
 #endif
 Name: "ifeo_bridge"; Description: "Stock NitroSense / PredatorSense Bridge Plugin (via IFEOPredatorPatcher) [Coming Soon]"; Flags: dontinheritcheck
@@ -85,6 +85,7 @@ Source: "{#SourceDir}\openpredator-service.exe"; DestDir: "{app}"; Flags: ignore
 Source: "{#SourceDir}\openpredator.exe"; DestDir: "{app}"; Flags: ignoreversion; Components: cli
 #if IsDev == "1"
 Source: "{#SourceDir}\openpredator-testsuite.exe"; DestDir: "{app}"; Flags: ignoreversion; Components: tools
+Source: "{#SourceDir}\openpredator-debugsuite.exe"; DestDir: "{app}"; Flags: ignoreversion; Components: tools
 Source: "{#SourceDir}\Intermediate\*.pdb"; DestDir: "{app}\Intermediate"; Flags: ignoreversion; Components: symbols
 #endif
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion

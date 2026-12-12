@@ -15,6 +15,22 @@ namespace OpenPredator.Core.Hardware;
 /// </summary>
 public static class CapabilityProbe
 {
+    /// <summary>
+    /// Runs one firmware query for the probe and logs it. False when the call itself failed, in which case the
+    /// feature must count as unsupported (a failed call is not an answer).
+    /// </summary>
+    private static bool Query(IHardwareBackend backend, StringBuilder diag, string tag, string method, ulong input, out ulong raw, bool generic = false)
+    {
+        bool ok = generic
+            ? backend.TryInvokeGenericMethodSync(method, input, out raw)
+            : backend.TryInvokeGamingFunctionSync(method, input, out raw);
+
+        diag.AppendLine(ok
+            ? $"[{tag}] {method}(0x{input:X}) -> 0x{raw:X16}"
+            : $"[{tag}] {method}(0x{input:X}) -> call failed");
+        return ok;
+    }
+
     public static DeviceCapabilities Probe(IHardwareBackend backend, SmbiosReader.SmbiosInfo? smbios = null)
     {
         var diag = new StringBuilder();
@@ -62,24 +78,18 @@ public static class CapabilityProbe
         bool hasSysFan = false;
         try
         {
-            ulong maskRaw = backend.InvokeGamingFunctionSync("GetGamingSysInfo", 0x00);
-            diag.AppendLine($"[SensorMask] GetGamingSysInfo(0x00) -> 0x{maskRaw:X16}");
-            if ((maskRaw & 0xFF) == 0 && maskRaw > 0)
+            bool maskOk = Query(backend, diag, "SensorMask", "GetGamingSysInfo", SysInfoWire.SupportedSensorsQuery, out ulong maskRaw);
+            if (maskOk && (maskRaw & 0xFF) == 0 && maskRaw > 0)
             {
-                // Acer System_Health_Information_Index bitmask (1u << (Index - 1)):
-                // Index 2 (sCPU_Fan_Speed)  -> Bit 1
-                // Index 4 (sSystem_Fan_Speed)-> Bit 3
-                // Index 6 (sGPU_Fan_Speed)  -> Bit 5
-                uint mask = (uint)((maskRaw >> 8) & 0xFFFF);
-                hasCpuFan = (mask & (1u << 1)) != 0;
-                hasGpuFan = (mask & (1u << 5)) != 0;
-                hasSysFan = (mask & (1u << 3)) != 0;
+                hasCpuFan = SysInfoWire.IsListed(maskRaw, SysInfoSensor.CpuFan);
+                hasGpuFan = SysInfoWire.IsListed(maskRaw, SysInfoSensor.GpuFan);
+                hasSysFan = SysInfoWire.IsListed(maskRaw, SysInfoSensor.SystemFan);
             }
             else
             {
                 // Direct probe on auxiliary/system fan RPM (Category 5, Index 1 -> 0x0501)
-                ulong sysFanRpm = backend.InvokeGamingFunctionSync("GetGamingSysInfo", 0x0501);
-                hasSysFan = (sysFanRpm & 0xFF) == 0 && ((sysFanRpm >> 8) & 0xFFFF) > 0;
+                bool sysFanOk = Query(backend, diag, "SensorMask", "GetGamingSysInfo", 0x0501, out ulong sysFanRpm);
+                hasSysFan = sysFanOk && (sysFanRpm & 0xFF) == 0 && ((sysFanRpm >> 8) & 0xFFFF) > 0;
             }
         }
         catch (Exception ex)
@@ -98,9 +108,8 @@ public static class CapabilityProbe
         {
             // Probe supported modes bitmask from GetGamingMiscSetting(0x0A)
             // Bit 0: Quiet (0), Bit 1: Default (1), Bit 2/4: Extreme/Performance (2/4), Bit 3/5: Turbo (3/5)
-            ulong modesRaw = backend.InvokeGamingFunctionSync("GetGamingMiscSetting", 0x0AUL);
-            diag.AppendLine($"[OperatingModes] GetGamingMiscSetting(0x0A) -> 0x{modesRaw:X16}");
-            if ((modesRaw & 0xFF) == 0 && modesRaw > 0)
+            bool modesOk = Query(backend, diag, "OperatingModes", "GetGamingMiscSetting", 0x0AUL, out ulong modesRaw);
+            if (modesOk && (modesRaw & 0xFF) == 0 && modesRaw > 0)
             {
                 uint mask = (uint)((modesRaw >> 8) & 0xFF);
                 if ((mask & (1u << 0)) != 0) supportedModes.Add(PowerMode.Quiet);
@@ -112,9 +121,8 @@ public static class CapabilityProbe
             if (supportedModes.Count == 0)
             {
                 // Check if current operating mode query GetGamingMiscSetting(0x0B) is valid
-                ulong curModeRaw = backend.InvokeGamingFunctionSync("GetGamingMiscSetting", 0x0BUL);
-                diag.AppendLine($"[OperatingModes] GetGamingMiscSetting(0x0B) -> 0x{curModeRaw:X16}");
-                if ((curModeRaw & 0xFF) == 0)
+                bool curModeOk = Query(backend, diag, "OperatingModes", "GetGamingMiscSetting", 0x0BUL, out ulong curModeRaw);
+                if (curModeOk && (curModeRaw & 0xFF) == 0)
                 {
                     int modeVal = (int)((curModeRaw >> 8) & 0xFF);
                     if (modeVal >= 0 && modeVal <= 5)
@@ -140,21 +148,9 @@ public static class CapabilityProbe
         bool supportsCoolBoost = false;
         try
         {
-            ulong cbRaw = backend.InvokeGenericMethodSync("GetFunction", 0x0207UL);
-            diag.AppendLine($"[CoolBoost] GetFunction(0x0207) -> 0x{cbRaw:X16}");
-            if ((cbRaw & 0xFF) == 0)
-            {
-                supportsCoolBoost = true;
-            }
-            else
-            {
-                ulong tableRaw = backend.InvokeGamingFunctionSync("GetGamingFanTable", 0UL);
-                diag.AppendLine($"[CoolBoost] GetGamingFanTable(0) -> 0x{tableRaw:X16}");
-                if ((tableRaw & 0xFF) == 0)
-                {
-                    supportsCoolBoost = true;
-                }
-            }
+            var coolBoost = backend.QueryCoolBoost();
+            diag.Append(coolBoost.Diagnostics);
+            supportsCoolBoost = coolBoost.Supported;
         }
         catch (Exception ex)
         {
@@ -166,9 +162,8 @@ public static class CapabilityProbe
         bool supportsMux = false;
         try
         {
-            ulong dGpuRaw = backend.InvokeGamingFunctionSync("GetGamingMiscSetting", 9UL);
-            diag.AppendLine($"[MUX] GetGamingMiscSetting(0x09) -> 0x{dGpuRaw:X16}");
-            if ((dGpuRaw & 0xFF) == 0)
+            bool dGpuOk = Query(backend, diag, "MUX", "GetGamingMiscSetting", 9UL, out ulong dGpuRaw);
+            if (dGpuOk && (dGpuRaw & 0xFF) == 0)
             {
                 uint gpuModes = (uint)((dGpuRaw >> 8) & 0xFF);
                 supportsMux = (gpuModes & 0x03) == 0x03;
@@ -185,9 +180,8 @@ public static class CapabilityProbe
         bool supportsWinKeyLock = false;
         try
         {
-            ulong profRaw = backend.InvokeGamingFunctionSync("GetGamingProfile", 0UL);
-            diag.AppendLine($"[Profile] GetGamingProfile(0) -> 0x{profRaw:X16}");
-            if ((profRaw & 0xFF) == 0 && profRaw > 0)
+            bool profOk = Query(backend, diag, "Profile", "GetGamingProfile", 0UL, out ulong profRaw);
+            if (profOk && (profRaw & 0xFF) == 0 && profRaw > 0)
             {
                 // Status 0 indicates GetGamingProfile is supported by EC firmware.
                 supportsWinKeyLock = true;
@@ -208,9 +202,8 @@ public static class CapabilityProbe
         {
             const int bkHotkey = 132;
             ulong q = 1UL | ((ulong)bkHotkey << 8) | 0x80000UL;
-            ulong qRes = backend.InvokeGenericMethodSync("GetFunction", q);
-            diag.AppendLine($"[KeyboardTimeout] GetFunction(0x80000 | (132 << 8) | 1) -> 0x{qRes:X16}");
-            if ((qRes & 0xFF) == 0)
+            bool qOk = Query(backend, diag, "KeyboardTimeout", "GetFunction", q, out ulong qRes, generic: true);
+            if (qOk && (qRes & 0xFF) == 0)
             {
                 supportsKbTimeout = true;
             }

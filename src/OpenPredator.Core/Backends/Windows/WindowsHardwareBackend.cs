@@ -20,4 +20,10 @@ public class WindowsHardwareBackend : AcerHardwareBackend
 
     public override ulong InvokeGenericMethodSync(string methodName, ulong input) =>
         NativeWmi.ExecuteGenericMethod(methodName, input);
+
+    public override bool TryInvokeGamingFunctionSync(string methodName, ulong input, out ulong result) =>
+        NativeWmi.TryExecuteGamingFunction(methodName, input, out result);
+
+    public override bool TryInvokeGenericMethodSync(string methodName, ulong input, out ulong result) =>
+        NativeWmi.TryExecuteGenericMethod(methodName, input, out result);
 }

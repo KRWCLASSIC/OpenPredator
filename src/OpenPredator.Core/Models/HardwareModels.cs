@@ -9,17 +9,25 @@ public sealed record SensorData
     public int GpuTemperature { get; init; }
     public int SystemTemperature { get; init; }
     
-    public int CpuFanRpm { get; init; }
-    public int GpuFanRpm { get; init; }
-    public int SystemFanRpm { get; init; }
+    /// <summary>Fan speed in RPM, or null when the firmware reported a non-zero status byte for the read (sensor unavailable).</summary>
+    public int? CpuFanRpm { get; init; }
+    public int? GpuFanRpm { get; init; }
+    public int? SystemFanRpm { get; init; }
 
     public int GpuCount { get; init; }
     public int GpuUsagePercent { get; init; }
     public int GpuFrequencyMhz { get; init; }
 
+    /// <summary>Formats an RPM reading as "1500 RPM", or "N/A" when the sensor is unavailable. Width pads the number only.</summary>
+    public static string FormatRpm(int? rpm, int width = 0) =>
+        rpm.HasValue ? $"{rpm.Value.ToString().PadLeft(width)} RPM" : "N/A".PadLeft(width + 4);
+
     public override string ToString() =>
-        $"CPU: {CpuTemperature}°C ({CpuFanRpm} RPM) | GPU: {GpuTemperature}°C ({GpuFanRpm} RPM, {GpuUsagePercent}% load, {GpuFrequencyMhz} MHz)";
+        $"CPU: {CpuTemperature}°C ({FormatRpm(CpuFanRpm)}) | GPU: {GpuTemperature}°C ({FormatRpm(GpuFanRpm)}, {GpuUsagePercent}% load, {GpuFrequencyMhz} MHz)";
 }
+
+/// <summary>Result of the firmware CoolBoost query: whether the feature exists and whether it is on right now.</summary>
+public readonly record struct CoolBoostStatus(bool Supported, bool Enabled, string Diagnostics);
 
 public sealed record DeviceCapabilities
 {

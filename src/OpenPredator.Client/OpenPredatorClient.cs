@@ -7,6 +7,7 @@ using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using OpenPredator.Core.Enums;
+using OpenPredator.Core.Hardware;
 using OpenPredator.Core.Models;
 using OpenPredator.Core.Protocol;
 using OpenPredator.Core.Services;
@@ -91,35 +92,49 @@ public class OpenPredatorClient : IOpenPredatorClient
         }
     }
 
+    /// <summary>Reads one GetGamingSysInfo sensor through the service. Null when the call failed or the sensor is unavailable.</summary>
+    private async Task<int?> ReadSensorAsync(SysInfoSensor sensor, int valueMask, CancellationToken ct)
+    {
+        var r = await SendCommandAsync(ServiceCommand.GetGamingSysInfoFunction, new object[] { (uint)SysInfoWire.Query(sensor) }, ct);
+        if (r.Count == 0 || r[0].Length < 8) return null;
+        return SysInfoWire.Decode(BinaryPrimitives.ReadUInt64LittleEndian(r[0]), valueMask);
+    }
+
+    private bool? _systemFanListed;
+
+    /// <summary>
+    /// False when the firmware says this laptop has no system fan. If the list cannot be read it stays
+    /// true (read the sensor as before) and is asked again next time.
+    /// </summary>
+    private async Task<bool> SystemFanListedAsync(CancellationToken ct)
+    {
+        if (_systemFanListed.HasValue) return _systemFanListed.Value;
+        var r = await SendCommandAsync(ServiceCommand.GetGamingSysInfoFunction, new object[] { (uint)SysInfoWire.SupportedSensorsQuery }, ct);
+        if (r.Count == 0 || r[0].Length < 8) return true;
+        ulong raw = BinaryPrimitives.ReadUInt64LittleEndian(r[0]);
+        if ((raw & 0xFF) != 0) return true;
+        _systemFanListed = SysInfoWire.IsListed(raw, SysInfoSensor.SystemFan);
+        return _systemFanListed.Value;
+    }
+
     public async Task<SensorData> GetSensorsAsync(CancellationToken ct = default)
     {
-        int cpuTemp = 0, cpuRpm = 0, gpuTemp = 0, gpuRpm = 0, sysTemp = 0;
+        int cpuTemp = 0, gpuTemp = 0, sysTemp = 0;
+        int? cpuRpm = null, gpuRpm = null, sysRpm = null;
         int gpuLoad = 0, gpuFreq = 0, gpuCount = 1;
 
         try
         {
-            // Category 1, Index 1 (CPU Temp -> 0x0101)
-            var r1 = await SendCommandAsync(ServiceCommand.GetGamingSysInfoFunction, new object[] { 0x0101u }, ct);
-            if (r1.Count > 0 && r1[0].Length >= 8) cpuTemp = (int)((BinaryPrimitives.ReadUInt64LittleEndian(r1[0]) >> 8) & 0xFF);
-
-            // Category 2, Index 1 (CPU RPM -> 0x0201)
-            var r2 = await SendCommandAsync(ServiceCommand.GetGamingSysInfoFunction, new object[] { 0x0201u }, ct);
-            if (r2.Count > 0 && r2[0].Length >= 8) cpuRpm = (int)((BinaryPrimitives.ReadUInt64LittleEndian(r2[0]) >> 8) & 0xFFFF);
-
-            // Category 10, Index 1 (GPU Temp -> 0x0A01 on modern Acer laptops)
-            int parsedGpuTemp = 0;
-            var rGpu = await SendCommandAsync(ServiceCommand.GetGamingSysInfoFunction, new object[] { 0x0A01u }, ct);
-            if (rGpu.Count > 0 && rGpu[0].Length >= 8) parsedGpuTemp = (int)((BinaryPrimitives.ReadUInt64LittleEndian(rGpu[0]) >> 8) & 0xFF);
-
-            // Category 3, Index 1 (System / VRM Temp -> 0x0301)
-            var r3 = await SendCommandAsync(ServiceCommand.GetGamingSysInfoFunction, new object[] { 0x0301u }, ct);
-            if (r3.Count > 0 && r3[0].Length >= 8) sysTemp = (int)((BinaryPrimitives.ReadUInt64LittleEndian(r3[0]) >> 8) & 0xFF);
-
+            // Temperatures keep the existing convention: 0 means unavailable (the UI shows "--").
+            cpuTemp = await ReadSensorAsync(SysInfoSensor.CpuTemperature, SysInfoWire.TemperatureMask, ct) ?? 0;
+            sysTemp = await ReadSensorAsync(SysInfoSensor.SystemTemperature, SysInfoWire.TemperatureMask, ct) ?? 0;
+            int parsedGpuTemp = await ReadSensorAsync(SysInfoSensor.GpuTemperature, SysInfoWire.TemperatureMask, ct) ?? 0;
             gpuTemp = parsedGpuTemp > 0 ? parsedGpuTemp : sysTemp;
 
-            // Category 6, Index 1 (GPU RPM -> 0x0601)
-            var r4 = await SendCommandAsync(ServiceCommand.GetGamingSysInfoFunction, new object[] { 0x0601u }, ct);
-            if (r4.Count > 0 && r4[0].Length >= 8) gpuRpm = (int)((BinaryPrimitives.ReadUInt64LittleEndian(r4[0]) >> 8) & 0xFFFF);
+            cpuRpm = await ReadSensorAsync(SysInfoSensor.CpuFan, SysInfoWire.FanRpmMask, ct);
+            if (await SystemFanListedAsync(ct))
+                sysRpm = await ReadSensorAsync(SysInfoSensor.SystemFan, SysInfoWire.FanRpmMask, ct);
+            gpuRpm = await ReadSensorAsync(SysInfoSensor.GpuFan, SysInfoWire.FanRpmMask, ct);
 
             // GPU Usage Loading
             var rGpuLoad = await SendCommandAsync(ServiceCommand.GetGpuUsageLoading, new object[] { 0u }, ct);
@@ -147,6 +162,7 @@ public class OpenPredatorClient : IOpenPredatorClient
             GpuTemperature = gpuTemp,
             GpuFanRpm = gpuRpm,
             SystemTemperature = sysTemp,
+            SystemFanRpm = sysRpm,
             GpuCount = gpuCount,
             GpuUsagePercent = gpuLoad,
             GpuFrequencyMhz = gpuFreq

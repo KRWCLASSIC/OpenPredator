@@ -1,6 +1,8 @@
 using System;
 using System.Threading.Tasks;
+using System.Text;
 using OpenPredator.Core.Enums;
+using OpenPredator.Core.Models;
 
 namespace OpenPredator.Core.Backends;
 
@@ -115,27 +117,33 @@ public abstract partial class AcerHardwareBackend
         });
     }
 
+    /// <summary>
+    /// The only place that knows how CoolBoost is read from firmware (SetCoolBoostAsync writes the same bits).
+    /// APGeAction.GetFunction(0x0207): status 0 = supported, byte 1 == 1 = enabled.
+    /// Firmware without it exposes CoolBoost as fan table 3 via GetGamingFanTable: status 0 = supported, byte 1 == 3 = enabled.
+    /// </summary>
+    public virtual CoolBoostStatus QueryCoolBoost()
+    {
+        var log = new StringBuilder();
+
+        bool cbOk = TryInvokeGenericMethodSync("GetFunction", 0x0207UL, out ulong cbRaw);
+        log.AppendLine(cbOk ? $"[CoolBoost] GetFunction(0x0207) -> 0x{cbRaw:X16}" : "[CoolBoost] GetFunction(0x0207) -> call failed");
+        if (cbOk && (cbRaw & 0xFF) == 0)
+            return new CoolBoostStatus(true, ((cbRaw >> 8) & 0xFF) == 1, log.ToString());
+
+        bool tableOk = TryInvokeGamingFunctionSync("GetGamingFanTable", 0UL, out ulong tableRaw);
+        log.AppendLine(tableOk ? $"[CoolBoost] GetGamingFanTable(0) -> 0x{tableRaw:X16}" : "[CoolBoost] GetGamingFanTable(0) -> call failed");
+        bool supported = tableOk && (tableRaw & 0xFF) == 0;
+        return new CoolBoostStatus(supported, supported && ((tableRaw >> 8) & 0xFF) == 3, log.ToString());
+    }
+
     public virtual async Task<bool> GetCoolBoostAsync()
     {
         return await Task.Run(() =>
         {
             try
             {
-                // 1. APGeAction.GetFunction(0x0207) -> status in byte 0 (0 = success), enabled state in byte 1 (1 = ON)
-                ulong res = InvokeGenericMethodSync("GetFunction", 0x0207UL);
-                if ((res & 0xFF) == 0)
-                {
-                    return ((res >> 8) & 0xFF) == 1;
-                }
-
-                // 2. Check Fan Table from AcerGamingFunction
-                ulong tableRes = InvokeGamingFunctionSync("GetGamingFanTable", 0UL);
-                if ((tableRes & 0xFF) == 0 && ((tableRes >> 8) & 0xFF) == 3)
-                {
-                    return true;
-                }
-
-                return false;
+                return QueryCoolBoost().Enabled;
             }
             catch
             {
